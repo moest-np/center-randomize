@@ -57,7 +57,8 @@ cscode	capacity	name	address	नाम	ठेगाना	lat	long
 
 #### prefs.tsv
 - Prioritize or deprioritize school and center pair. Negative pref score deprioritizes.
-- If pref score is less than `PREF_CUTOFF` center will be excluded from consideration.
+- Scores for the same school and center are added together. A total at or below `PREF_CUTOFF` excludes that center for that school.
+- Preferences are directional. To exclude both directions, enter a row for each direction.
 
 ```tsv
 scode	cscode	pref	reason
