@@ -3,6 +3,9 @@ import sys
 import os
 import subprocess
 import warnings
+from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 # Add the parent directory to the Python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -118,40 +121,63 @@ class TestSchoolCenter(unittest.TestCase):
             f"Duplicate values found in scode_center_code: {', '.join(duplicates)}",
         )
 
-    @unittest.skip ("needs review")
     def test_undesired_cscode_scode_pair(self):
-        """_Test if the schools and the centers are not matched based on the
-        cost preferences defined in the prefs.tsv file_
-          Test case ID :-
-          1 एकै स्वामित्व / व्यवस्थापनको भनी पहिचान भएका केन्द्रमा पार्न नहुने
-          2 विगतमा कुनै विद्यालयको कुनै केन्द्रमा पार्दा समस्या देखिएकोमा केन्द्र दोहोऱ्याउन नहुने
+        """Check directed preferences for management and past conflicts.
 
-        Returns:
-            Pass: If the schools with undesired scodes are are not paired with its cscodes
-            Fail: If the schools with same management are each other's center
+        एकै स्वामित्व / व्यवस्थापनको भनी पहिचान भएका केन्द्रमा पार्न नहुने
+        विगतमा कुनै विद्यालयको कुनै केन्द्रमा पार्दा समस्या देखिएकोमा केन्द्र दोहोऱ्याउन नहुने
         """
+        scores = Counter()
+        for row in ParseTSVFile(self.school_center_pref_file).get_rows():
+            scores[row["scode"], row["cscode"]] += int(row["pref"])
 
-        scf = ParseTSVFile(self.school_center_file)
-        cpf = ParseTSVFile(self.school_center_pref_file)
-        data_scf = scf.get_rows()
-        data_cpf = cpf.get_rows()
-        for cpf_data in data_cpf:
-            if int(cpf_data["pref"]) < PREF_CUTOFF:
-                data_cpf.remove(cpf_data)
+        for row in ParseTSVFile(self.school_center_file).get_rows():
+            pair = row["scode"], row["cscode"]
+            self.assertGreater(scores[pair], PREF_CUTOFF, f"Allocation {pair}")
 
-        failures = []
 
-        scodes_centers = get_scode_cscode_id(data_scf)
+class TestCenterPreferences(unittest.TestCase):
+    def test_directed_preference_cutoff(self):
+        # A single center with spare seats makes eligibility independent of order.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            schools = root / "schools.tsv"
+            centers = root / "centers.tsv"
+            prefs = root / "prefs.tsv"
+            output = root / "allocations.tsv"
+            schools.write_text(
+                "scode\tcount\tname-address\tlat\tlong\n"
+                "101\t20\tA\t27.70\t85.30\n"
+                "102\t20\tB\t27.70\t85.30\n"
+                "103\t20\tC\t27.70\t85.30\n"
+                "104\t20\tD\t27.70\t85.30\n",
+                encoding="utf-8",
+            )
+            centers.write_text(
+                "cscode\tcapacity\tname\taddress\tlat\tlong\n"
+                "900\t100\tCenter\tKathmandu\t27.71\t85.30\n",
+                encoding="utf-8",
+            )
+            prefs.write_text(
+                "scode\tcscode\tpref\treason\n"
+                "101\t900\t-5\tsame management\n"
+                "102\t900\t-2\tfirst penalty\n"
+                "102\t900\t-2\tsecond penalty\n"
+                "103\t900\t-3\tprevious center\n"
+                "900\t103\t-5\tproblematic history\n",
+                encoding="utf-8",
+            )
+            command = [sys.executable, "school_center.py", schools, centers, prefs]
+            subprocess.run(
+                [*command, "-o", output], check=True, stdout=subprocess.PIPE
+            )
+            rows = ParseTSVFile(output).get_rows()
 
-        undesired_csodes_centers = get_scode_cscode_id(data_cpf)
-        for undesired_cscodes_center in undesired_csodes_centers:
-            if undesired_cscodes_center in scodes_centers:
-                failures.append(
-                    f"Schools with undesired centers {undesired_cscodes_center}"
-                )
-
-        assert len(failures) == 0, f'{len(failures)} rows failed. {chr(10).join(failures)}'
-
+        # 101 is below the cutoff, 102 is exactly at it, and 104 has no score.
+        self.assertCountEqual(
+            [(r["scode"], r["cscode"], int(r["allocation"])) for r in rows],
+            [("103", "900", 20), ("104", "900", 20)],
+        )
 
 
 if __name__ == "__main__":
